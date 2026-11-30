@@ -18,23 +18,25 @@ import (
 )
 
 const (
-	ttlStats    = 60 * time.Minute
-	ttlCluster  = 30 * time.Minute
-	ttlPipeline = 5 * time.Minute
-	ttlServices = 1 * time.Minute
+	ttlStats      = 60 * time.Minute
+	ttlCluster    = 30 * time.Minute
+	ttlPipeline   = 5 * time.Minute
+	ttlServices   = 1 * time.Minute
+	ttlLetterboxd = 30 * time.Minute
 )
 
 // Config holds all server configuration.
 type Config struct {
-	Port            string
-	AllowedOrigin   string
-	PrometheusURL   string
-	AlertmanagerURL string
-	UptimeKumaURL   string
-	UptimeKumaKey   string
-	GitHubPAT       string
-	GitHubOwner     string
-	ManagedRepos    []string
+	Port               string
+	AllowedOrigin      string
+	PrometheusURL      string
+	AlertmanagerURL    string
+	UptimeKumaURL      string
+	UptimeKumaKey      string
+	GitHubPAT          string
+	GitHubOwner        string
+	ManagedRepos       []string
+	LetterboxdUsername string
 }
 
 // Server holds all clients, cache, config, and state.
@@ -44,6 +46,7 @@ type Server struct {
 	alertmanager  *sources.AlertmanagerClient
 	uptimeKuma    *sources.UptimeKumaClient
 	github        *sources.GitHubClient
+	letterboxd    *sources.LetterboxdClient
 	managedRepos  []string
 	owner         string
 	allowedOrigin string
@@ -60,6 +63,7 @@ func NewServer(cfg Config, version string) *Server {
 		alertmanager:  sources.NewAlertmanagerClient(cfg.AlertmanagerURL),
 		uptimeKuma:    sources.NewUptimeKumaClient(cfg.UptimeKumaURL, cfg.UptimeKumaKey),
 		github:        sources.NewGitHubClient(cfg.GitHubPAT, cfg.GitHubOwner),
+		letterboxd:    sources.NewLetterboxdClient(cfg.LetterboxdUsername),
 		managedRepos:  cfg.ManagedRepos,
 		owner:         cfg.GitHubOwner,
 		allowedOrigin: cfg.AllowedOrigin,
@@ -75,6 +79,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/cluster", s.handleCluster)
 	mux.HandleFunc("GET /v1/pipeline", s.handlePipeline)
 	mux.HandleFunc("GET /v1/services", s.handleServices)
+	mux.HandleFunc("GET /v1/letterboxd", s.handleLetterboxd)
 	return CORSMiddleware(s.allowedOrigin)(RateLimitMiddleware(mux))
 }
 
@@ -157,12 +162,13 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		clusterData      []byte
 		pipelineData     []byte
 		servicesData     []byte
+		letterboxdData   []byte
 		repoURL          string
 		lastPushRepoName string
 		lastPushedAt     time.Time
 	)
 
-	var clusterDur, servicesDur, lastPushDur time.Duration
+	var clusterDur, servicesDur, lastPushDur, letterboxdDur time.Duration
 	var pt pipelineTiming
 
 	eg, ctx2 := errgroup.WithContext(ctx)
@@ -201,6 +207,17 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	})
 	eg.Go(func() error {
 		t := time.Now()
+		lr := s.fetchLetterboxd(ctx2)
+		letterboxdDur = time.Since(t)
+		b, err := json.Marshal(lr)
+		if err != nil {
+			return err
+		}
+		letterboxdData = b
+		return nil
+	})
+	eg.Go(func() error {
+		t := time.Now()
 		lp, err := s.github.LastPush(ctx2)
 		if err != nil {
 			slog.Warn("github last push", "error", err)
@@ -227,6 +244,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	var cluster ClusterResponse
 	var pipeline PipelineResponse
 	var services ServicesResponse
+	var letterboxd LetterboxdResponse
 
 	if clusterData != nil {
 		_ = json.Unmarshal(clusterData, &cluster)
@@ -236,6 +254,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 	if servicesData != nil {
 		_ = json.Unmarshal(servicesData, &services)
+	}
+	if letterboxdData != nil {
+		_ = json.Unmarshal(letterboxdData, &letterboxd)
 	}
 
 	stats := StatsResponse{
@@ -248,6 +269,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 			RepoURL:  repoURL,
 			PushedAt: lastPushedAt,
 		},
+		Letterboxd: letterboxd,
 	}
 
 	data, err := json.Marshal(stats)
@@ -257,10 +279,11 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Server-Timing", fmt.Sprintf(
-		"cluster;desc=\"Prometheus+Alertmanager\";dur=%.0f, services;desc=\"UptimeKuma\";dur=%.0f, last_push;desc=\"GitHub LastPush+Homepage\";dur=%.0f, ",
+		"cluster;desc=\"Prometheus+Alertmanager\";dur=%.0f, services;desc=\"UptimeKuma\";dur=%.0f, last_push;desc=\"GitHub LastPush+Homepage\";dur=%.0f, letterboxd;desc=\"Letterboxd RSS\";dur=%.0f, ",
 		float64(clusterDur.Milliseconds()),
 		float64(servicesDur.Milliseconds()),
 		float64(lastPushDur.Milliseconds()),
+		float64(letterboxdDur.Milliseconds()),
 	)+pipelineServerTiming(pt))
 
 	s.cache.Set("stats", data, ttlStats)
@@ -911,5 +934,51 @@ func (s *Server) setUpstreamHealth(name string, healthy bool) {
 		s.upstreams.UptimeKuma = healthy
 	case "github":
 		s.upstreams.GitHub = healthy
+	case "letterboxd":
+		s.upstreams.Letterboxd = healthy
 	}
+}
+
+func (s *Server) handleLetterboxd(w http.ResponseWriter, r *http.Request) {
+	if data, ok := s.cache.Get("letterboxd"); ok {
+		w.Header().Set("Server-Timing", "letterboxd;desc=\"cached\";dur=0")
+		writeJSON(w, data)
+		return
+	}
+
+	t := time.Now()
+	lr := s.fetchLetterboxd(r.Context())
+	w.Header().Set("Server-Timing", fmt.Sprintf("letterboxd;desc=\"Letterboxd RSS\";dur=%.0f", float64(time.Since(t).Milliseconds())))
+
+	data, err := json.Marshal(lr)
+	if err != nil {
+		slog.Warn("letterboxd marshal error", "error", err)
+		data = []byte(`{}`)
+	}
+
+	s.cache.Set("letterboxd", data, ttlLetterboxd)
+	writeJSON(w, data)
+}
+
+func (s *Server) fetchLetterboxd(ctx context.Context) LetterboxdResponse {
+	movies, err := s.letterboxd.RecentMovies(ctx)
+	if err != nil {
+		slog.Warn("letterboxd recent movies", "error", err)
+		s.setUpstreamHealth("letterboxd", false)
+		return LetterboxdResponse{RecentMovies: []MovieEntry{}}
+	}
+	s.setUpstreamHealth("letterboxd", true)
+
+	entries := make([]MovieEntry, 0, len(movies))
+	for _, m := range movies {
+		entries = append(entries, MovieEntry{
+			Title:     m.Title,
+			Year:      m.Year,
+			Rating:    m.Rating,
+			WatchedAt: m.WatchedAt,
+			URL:       m.URL,
+			PosterURL: m.PosterURL,
+		})
+	}
+	return LetterboxdResponse{RecentMovies: entries}
 }

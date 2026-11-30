@@ -3,17 +3,18 @@ package api
 import "time"
 
 type StatsResponse struct {
-	CachedAt     time.Time        `json:"cached_at"`
-	Cluster      ClusterResponse  `json:"cluster"`
-	Pipeline     PipelineResponse `json:"pipeline"`
-	Services     ServicesResponse `json:"services"`
-	LastWorkedOn LastWorkedOn     `json:"last_worked_on"`
+	CachedAt     time.Time          `json:"cached_at"`
+	Cluster      ClusterResponse    `json:"cluster"`
+	Pipeline     PipelineResponse   `json:"pipeline"`
+	Services     ServicesResponse   `json:"services"`
+	LastWorkedOn LastWorkedOn       `json:"last_worked_on"`
+	Letterboxd   LetterboxdResponse `json:"letterboxd"`
 }
 
 type LastWorkedOn struct {
-	Repo      string    `json:"repo"`
-	RepoURL   string    `json:"repo_url"`
-	PushedAt  time.Time `json:"pushed_at"`
+	Repo     string    `json:"repo"`
+	RepoURL  string    `json:"repo_url"`
+	PushedAt time.Time `json:"pushed_at"`
 }
 
 type ClusterResponse struct {
@@ -85,4 +86,18 @@ type UpstreamHealth struct {
 	Alertmanager bool `json:"alertmanager"`
 	UptimeKuma   bool `json:"uptime_kuma"`
 	GitHub       bool `json:"github"`
+	Letterboxd   bool `json:"letterboxd"`
+}
+
+type LetterboxdResponse struct {
+	RecentMovies []MovieEntry `json:"recent_movies"`
+}
+
+type MovieEntry struct {
+	Title     string    `json:"title"`
+	Year      int       `json:"year"`
+	Rating    float64   `json:"rating"`
+	WatchedAt time.Time `json:"watched_at"`
+	URL       string    `json:"url"`
+	PosterURL string    `json:"poster_url"`
 }
