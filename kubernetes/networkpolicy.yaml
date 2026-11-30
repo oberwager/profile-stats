@@ -12,7 +12,8 @@ spec:
     - Egress
 
   ingress:
-    # Allow traffic only from the ingress controller namespace
+    # Old ingress-nginx path. TODO: remove once the router forwards to the
+    # Cilium Gateway VIP (ciliumnetworkpolicy.yaml covers Gateway traffic).
     - from:
         - namespaceSelector:
             matchLabels:

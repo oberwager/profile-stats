@@ -1,0 +1,20 @@
+# Lets the Cilium Gateway reach the service. Gateway traffic is proxied by
+# Cilium's Envoy and arrives with the reserved `ingress` identity, which the
+# plain NetworkPolicy in networkpolicy.yaml can't select. Cilium unions the
+# allows from both policies.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: profile-stats-gateway
+  namespace: profile-stats
+spec:
+  endpointSelector:
+    matchLabels:
+      app: profile-stats
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
