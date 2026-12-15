@@ -121,6 +121,14 @@ func etagMatches(ifNoneMatch, etag string) bool {
 	return false
 }
 
+// roundTo rounds x to the given number of decimal places. Floats in responses
+// are rounded to the precision lucas.tools displays them at: extra digits are
+// bytes on the wire that never reach the screen.
+func roundTo(x float64, places int) float64 {
+	p := math.Pow10(places)
+	return math.Round(x*p) / p
+}
+
 func formatUptime(seconds int64) string {
 	days := seconds / 86400
 	hours := (seconds % 86400) / 3600
@@ -276,7 +284,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	stats := StatsResponse{
-		CachedAt: time.Now(),
+		CachedAt: time.Now().UTC().Truncate(time.Second),
 		Cluster:  cluster,
 		Pipeline: pipeline,
 		Services: services,
@@ -490,11 +498,11 @@ func (s *Server) fetchCluster(ctx context.Context) ClusterResponse {
 	s.setUpstreamHealth("prometheus", cpuUsage != 0 || memTotal != 0)
 
 	return ClusterResponse{
-		CPUUsagePct:       math.Round(cpuUsage*100) / 100,
+		CPUUsagePct:       roundTo(cpuUsage, 1),
 		MemUsedBytes:      int64(memUsed),
 		MemTotalBytes:     int64(memTotal),
-		DiskUsedPct:       math.Round(diskUsed*100) / 100,
-		Load1:             math.Round(load1*100) / 100,
+		DiskUsedPct:       roundTo(diskUsed, 1),
+		Load1:             roundTo(load1, 2),
 		NodeUptimeDisplay: formatUptime(uptimeSecs),
 		PodsRunning:       int(podsRunning),
 		PodsUnhealthy:     int(podsUnhealthy),
@@ -775,7 +783,7 @@ func (s *Server) fetchPipeline(ctx context.Context) (PipelineResponse, pipelineT
 	}
 	var successRatePct float64
 	if totalCompleted > 0 {
-		successRatePct = math.Round(float64(totalSuccessful)/float64(totalCompleted)*10000) / 100
+		successRatePct = roundTo(float64(totalSuccessful)/float64(totalCompleted)*100, 0)
 	}
 
 	s.setUpstreamHealth("github", len(allWorkflowRuns(runsMap)) > 0)
@@ -903,7 +911,7 @@ func (s *Server) fetchServices(ctx context.Context) ServicesResponse {
 
 		ss := ServiceStatus{
 			Name:      mon.Name,
-			Uptime24h: uptime24h,
+			Uptime24h: roundTo(uptime24h, 4), // fraction; shown as a percent to 2 places
 			Up:        up,
 			AvgPingMs: avgPingMs,
 		}
@@ -928,8 +936,8 @@ func (s *Server) fetchServices(ctx context.Context) ServicesResponse {
 	}
 
 	return ServicesResponse{
-		Uptime30DayPct:  uptime30DayPct,
-		Uptime24HourPct: uptime24HourPct,
+		Uptime30DayPct:  roundTo(uptime30DayPct, 2),
+		Uptime24HourPct: roundTo(uptime24HourPct, 2),
 		ServicesUp:      servicesUp,
 		ServicesDown:    servicesDown,
 		Services:        serviceStatuses,
