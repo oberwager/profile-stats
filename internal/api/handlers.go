@@ -2,12 +2,15 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -84,6 +87,40 @@ func writeJSON(w http.ResponseWriter, data []byte) {
 	w.Write(data)
 }
 
+// writeCachedJSON serves cached bytes with an ETag and a max-age that ends
+// when the server-side entry expires.
+func writeCachedJSON(w http.ResponseWriter, r *http.Request, data []byte, expires time.Time) {
+	sum := sha256.Sum256(data)
+	etag := `W/"` + hex.EncodeToString(sum[:8]) + `"`
+	maxAge := max(int(time.Until(expires).Seconds()), 0)
+
+	h := w.Header()
+	h.Set("ETag", etag)
+	h.Set("Cache-Control", "public, max-age="+strconv.Itoa(maxAge))
+
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writeJSON(w, data)
+}
+
+// etagMatches reports whether an If-None-Match header matches etag, using
+// the weak comparison RFC 9110 requires for If-None-Match.
+func etagMatches(ifNoneMatch, etag string) bool {
+	if ifNoneMatch == "" {
+		return false
+	}
+	want := strings.TrimPrefix(etag, "W/")
+	for tag := range strings.SplitSeq(ifNoneMatch, ",") {
+		tag = strings.TrimSpace(tag)
+		if tag == "*" || strings.TrimPrefix(tag, "W/") == want {
+			return true
+		}
+	}
+	return false
+}
+
 func formatUptime(seconds int64) string {
 	days := seconds / 86400
 	hours := (seconds % 86400) / 3600
@@ -145,9 +182,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	if data, ok := s.cache.Get("stats"); ok {
+	if data, expires, ok := s.cache.Get("stats"); ok {
 		w.Header().Set("Server-Timing", "stats;desc=\"cached\";dur=0")
-		writeJSON(w, data)
+		writeCachedJSON(w, r, data, expires)
 		return
 	}
 
@@ -263,14 +300,14 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		float64(lastPushDur.Milliseconds()),
 	)+pipelineServerTiming(pt))
 
-	s.cache.Set("stats", data, ttlStats)
-	writeJSON(w, data)
+	expires := s.cache.Set("stats", data, ttlStats)
+	writeCachedJSON(w, r, data, expires)
 }
 
 func (s *Server) handleCluster(w http.ResponseWriter, r *http.Request) {
-	if data, ok := s.cache.Get("cluster"); ok {
+	if data, expires, ok := s.cache.Get("cluster"); ok {
 		w.Header().Set("Server-Timing", "cluster;desc=\"cached\";dur=0")
-		writeJSON(w, data)
+		writeCachedJSON(w, r, data, expires)
 		return
 	}
 
@@ -284,8 +321,8 @@ func (s *Server) handleCluster(w http.ResponseWriter, r *http.Request) {
 		data = []byte(`{}`)
 	}
 
-	s.cache.Set("cluster", data, ttlCluster)
-	writeJSON(w, data)
+	expires := s.cache.Set("cluster", data, ttlCluster)
+	writeCachedJSON(w, r, data, expires)
 }
 
 func (s *Server) fetchCluster(ctx context.Context) ClusterResponse {
@@ -472,9 +509,9 @@ func (s *Server) fetchCluster(ctx context.Context) ClusterResponse {
 }
 
 func (s *Server) handlePipeline(w http.ResponseWriter, r *http.Request) {
-	if data, ok := s.cache.Get("pipeline"); ok {
+	if data, expires, ok := s.cache.Get("pipeline"); ok {
 		w.Header().Set("Server-Timing", "gh_pipeline;desc=\"cached\";dur=0")
-		writeJSON(w, data)
+		writeCachedJSON(w, r, data, expires)
 		return
 	}
 
@@ -487,8 +524,8 @@ func (s *Server) handlePipeline(w http.ResponseWriter, r *http.Request) {
 		data = []byte(`{}`)
 	}
 
-	s.cache.Set("pipeline", data, ttlPipeline)
-	writeJSON(w, data)
+	expires := s.cache.Set("pipeline", data, ttlPipeline)
+	writeCachedJSON(w, r, data, expires)
 }
 
 type pipelineTiming struct {
@@ -760,9 +797,9 @@ func allWorkflowRuns(m map[string][]sources.WorkflowRun) []sources.WorkflowRun {
 }
 
 func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
-	if data, ok := s.cache.Get("services"); ok {
+	if data, expires, ok := s.cache.Get("services"); ok {
 		w.Header().Set("Server-Timing", "services;desc=\"cached\";dur=0")
-		writeJSON(w, data)
+		writeCachedJSON(w, r, data, expires)
 		return
 	}
 
@@ -776,8 +813,8 @@ func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 		data = []byte(`{}`)
 	}
 
-	s.cache.Set("services", data, ttlServices)
-	writeJSON(w, data)
+	expires := s.cache.Set("services", data, ttlServices)
+	writeCachedJSON(w, r, data, expires)
 }
 
 func (s *Server) fetchServices(ctx context.Context) ServicesResponse {
