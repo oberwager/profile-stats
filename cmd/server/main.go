@@ -25,15 +25,16 @@ func loadConfig() Config {
 		repos = strings.Split(r, ",")
 	}
 	return Config{
-		Port:            getEnv("PORT", "8080"),
-		AllowedOrigin:   getEnv("ALLOWED_ORIGIN", "https://lucas.tools"),
-		PrometheusURL:   getEnv("PROMETHEUS_URL", "http://prometheus.monitoring.svc:9090"),
-		AlertmanagerURL: getEnv("ALERTMANAGER_URL", "http://alertmanager.monitoring.svc:9093"),
-		UptimeKumaURL:   getEnv("UPTIME_KUMA_URL", "http://kuma-service.kuma.svc:3001"),
-		UptimeKumaKey:   os.Getenv("UPTIME_KUMA_API_KEY"),
-		GitHubPAT:       os.Getenv("GITHUB_PAT"),
-		GitHubOwner:     getEnv("GITHUB_OWNER", "oberwager"),
-		ManagedRepos:    repos,
+		Port:               getEnv("PORT", "8080"),
+		AllowedOrigin:      getEnv("ALLOWED_ORIGIN", "https://lucas.tools"),
+		PrometheusURL:      getEnv("PROMETHEUS_URL", "http://prometheus.monitoring.svc:9090"),
+		AlertmanagerURL:    getEnv("ALERTMANAGER_URL", "http://alertmanager.monitoring.svc:9093"),
+		UptimeKumaURL:      getEnv("UPTIME_KUMA_URL", "http://kuma-service.kuma.svc:3001"),
+		UptimeKumaKey:      os.Getenv("UPTIME_KUMA_API_KEY"),
+		GitHubPAT:          os.Getenv("GITHUB_PAT"),
+		GitHubOwner:        getEnv("GITHUB_OWNER", "oberwager"),
+		ManagedRepos:       repos,
+		LetterboxdUsername: getEnv("LETTERBOXD_USERNAME", "lucasobe"),
 	}
 }
 
